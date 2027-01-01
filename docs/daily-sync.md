@@ -12,7 +12,7 @@ dashboard uses the automatic figure wherever one exists for that day and channel
 | Shopee, website, other partners, existing-customer enquiries | Not automated, keyed by hand | |
 
 Each run covers the last 7 complete days in Malaysia time (not today), so late payments, refunds and edits
-correct themselves. Sales up to 24 Nov 2026 stay as imported from Excel: never sync a date before 2026-11-25.
+correct themselves. Pharmacy sales use a longer window (see section 1). Sales up to 24 Nov 2026 stay as imported from Excel: never sync a date before 2026-11-25.
 If a source fails, skip that source and report it. Never write zeros or estimates in place of missing data.
 Read only order references and totals from the CRM. Never copy names, phone numbers or health details.
 
@@ -68,7 +68,9 @@ select sync_sales('FROM', 'TO', array['Facebook', 'WhatsApp (click-to-WA ads)', 
 ### Pharmacy (O2O) sales
 
 Outlet sales are in the CRM as `source = 'pharmacy_import'`, loaded when someone uploads the outlet report, so they arrive in batches.
-Sync them separately, from the later of 2026-11-25 and the first day of last month, up to the latest pharmacy order date in the CRM.
+Sync them separately, up to the latest pharmacy order date in the CRM. Start from the first day of last month, or from the day after the
+race report's pharmacy sales stop if that is earlier, but never before 2026-11-25. If the start is after the end, there is nothing new: skip.
+One call covers at most 62 days, so split a longer range.
 Never go past that date: later days are not zero, they are not uploaded yet. Report the date the figures reach.
 
 Use the query above with `o.source = 'pharmacy_import'`, without the tags, with channel `Pharmacy (O2O)` and person `Pharmacy outlets`. Then:
@@ -119,4 +121,5 @@ Large results are saved to a file; add them up with a script. A day with no spen
 select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06,"leads":41},{"d":"2026-12-30","account":"Pharmacy (O2O) Ads","spend":98.30,"leads":17}]'::jsonb);
 ```
 
-"Lee Ping Ads" runs in a different account that has not been identified. Do not sync it; it stays keyed.
+"Lee Ping Ads" is a separate Meta account that is not connected yet. Do not sync it; it stays keyed. Campaigns named Lee Ping inside
+GUTWELL are part of "NuSpring Meta Ads". The "NuSpring Skin" account (`1053887763867073`) is left out: this report is Gut only.
