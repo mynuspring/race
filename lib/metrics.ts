@@ -31,6 +31,37 @@ export type AdRow = {
   platform_leads: number | null;
 };
 
+export type AutoSalesRow = Pick<SalesRow, "entry_date" | "channel_id" | "new_sales" | "repeat_sales" | "new_orders" | "repeat_orders"> & { sales_person: string };
+export type AutoEnquiryRow = Pick<SalesRow, "entry_date" | "channel_id" | "new_enquiries">;
+
+/** user_id used on automatic rows: "auto:<salesperson>". */
+export const AUTO = "auto:";
+
+/**
+ * Prefer automatic figures over keyed ones, per day and channel. Sales and enquiries are replaced
+ * separately, so a day with automatic sales but no automatic enquiries keeps its keyed enquiries.
+ */
+export function mergeSales(keyed: SalesRow[], auto: AutoSalesRow[], enquiries: AutoEnquiryRow[]): SalesRow[] {
+  const key = (r: { entry_date: string; channel_id: number }) => `${r.entry_date}|${r.channel_id}`;
+  const sold = new Set(auto.map(key));
+  const asked = new Set(enquiries.map(key));
+  const zero = { new_sales: 0, repeat_sales: 0, new_orders: 0, repeat_orders: 0 };
+  const rows = [
+    ...keyed.map((r) => ({ ...r, ...(sold.has(key(r)) ? zero : {}), ...(asked.has(key(r)) ? { new_enquiries: 0 } : {}) })),
+    ...auto.map(({ sales_person, ...r }) => ({ ...r, user_id: AUTO + sales_person, new_enquiries: 0, existing_enquiries: 0 })),
+    ...enquiries.map((r) => ({ ...r, ...zero, user_id: AUTO, existing_enquiries: 0 })),
+  ];
+  return rows.filter((r) => r.new_sales || r.repeat_sales || r.new_orders || r.repeat_orders || r.new_enquiries || r.existing_enquiries);
+}
+
+/** Automatic ad figures replace keyed ones; a keyed lead count stays if the automatic one is missing. */
+export function mergeAds(keyed: AdRow[], auto: AdRow[]): AdRow[] {
+  const key = (r: AdRow) => `${r.entry_date}|${r.ad_account_id}`;
+  const byKey = new Map(keyed.map((r) => [key(r), r]));
+  for (const r of auto) byKey.set(key(r), { ...r, platform_leads: r.platform_leads ?? byKey.get(key(r))?.platform_leads ?? null });
+  return [...byKey.values()];
+}
+
 /** Divide, returning null instead of Infinity/NaN so the UI shows a dash. */
 export const div = (a: number, b: number): number | null => (b > 0 ? a / b : null);
 

@@ -3,17 +3,17 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  addDays, computeMetrics, monthEnd, monthStart, series, targetProgress, weekStart,
+  addDays, AUTO, computeMetrics, monthEnd, monthStart, series, targetProgress, weekStart,
   type AdAccount, type AdRow, type Bucket, type Channel, type Filter, type Metrics, type SalesRow,
 } from "@/lib/metrics";
-import type { Profile, Target } from "@/lib/data";
+import type { LastSync, Profile, Target } from "@/lib/data";
 import { n, pct, rm, shortDate, x } from "@/lib/format";
 
 type Props = {
   channels: Channel[]; adAccounts: AdAccount[]; profiles: Profile[];
   sales: SalesRow[]; ads: AdRow[];
   from: string; to: string; prev: { from: string; to: string };
-  bucket: Bucket; acct: number | null; today: string; target: Target | null;
+  bucket: Bucket; acct: number | null; today: string; lastSync: LastSync; target: Target | null;
 };
 
 type MetricKey = keyof Metrics;
@@ -22,8 +22,8 @@ type Def = { key: MetricKey; label: string; fmt: (v: number | null) => string; g
 const DEFS: Def[] = [
   { key: "totalSales", label: "Total sales", fmt: (v) => rm(v), good: "up", hint: "Chat sales + Shopee + website" },
   { key: "spend", label: "Ad spend", fmt: (v) => rm(v), good: "down", hint: "All ad accounts" },
-  { key: "newEnquiries", label: "New enquiries", fmt: (v) => n(v), good: "up", hint: "Counted by the sales team" },
-  { key: "cplManual", label: "Cost per new enquiry", fmt: (v) => rm(v, 2), good: "down", hint: "Spend ÷ new enquiries from ad-funded channels (your count)" },
+  { key: "newEnquiries", label: "New enquiries", fmt: (v) => n(v), good: "up", hint: "New conversations from ads (Strive), or the team's count where keyed" },
+  { key: "cplManual", label: "Cost per new enquiry", fmt: (v) => rm(v, 2), good: "down", hint: "Spend ÷ new enquiries from ad-funded channels" },
   { key: "cplAdsManager", label: "Cost per lead (Ads Manager)", fmt: (v) => rm(v, 2), good: "down", hint: "Spend ÷ Ads Manager new messaging conversations, on days entered" },
   { key: "newConversion", label: "New conversion rate", fmt: (v) => pct(v), good: "up", hint: "New orders ÷ new enquiries" },
   { key: "chatRoas", label: "ROAS (chat sales)", fmt: x, good: "up", hint: "Chat sales ÷ ad spend" },
@@ -48,6 +48,9 @@ function Delta({ cur, prev, good }: { cur: number | null; prev: number | null; g
     </span>
   );
 }
+
+const syncTime = (s: string | null) =>
+  s ? new Date(s).toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "not yet";
 
 function Th({ children, right = true }: { children: React.ReactNode; right?: boolean }) {
   return <th className={`whitespace-nowrap px-3 py-2 ${right ? "text-right" : "text-left"}`}>{children}</th>;
@@ -99,7 +102,7 @@ export default function Dashboard(p: Props) {
 
   const chartData = rows.map((r) => ({ name: p.bucket === "month" ? r.key.slice(0, 7) : shortDate(r.key), a: r[chartKey] as number | null, b: chartKey2 ? (r[chartKey2] as number | null) : null }));
 
-  const nameOf = (uid: string) => { const pr = p.profiles.find((x) => x.id === uid); return pr ? pr.full_name || pr.email || "Unknown" : "Unknown"; };
+  const nameOf = (uid: string) => { if (uid.startsWith(AUTO)) return uid.slice(AUTO.length) || "Strive enquiries (not split by person)"; const pr = p.profiles.find((x) => x.id === uid); return pr ? pr.full_name || pr.email || "Unknown" : "Unknown"; };
   const userIds = [...new Set(cur.s.map((r) => r.user_id))];
   const chatChannels = p.channels.filter((c) => !filter.channelIds || filter.channelIds.has(c.id));
 
@@ -127,6 +130,12 @@ export default function Dashboard(p: Props) {
         {shortDate(p.from)} – {shortDate(p.to)} compared with {shortDate(p.prev.from)} – {shortDate(p.prev.to)}
         {p.acct ? " · Shopee and website are excluded when one ad account is selected." : ""}
       </p>
+
+      {(p.lastSync.sales || p.lastSync.enquiries || p.lastSync.ads) && (
+        <p className="-mt-4 text-xs text-gray-500">
+          Last automatic update: sales {syncTime(p.lastSync.sales)} · enquiries {syncTime(p.lastSync.enquiries)} · ad spend {syncTime(p.lastSync.ads)}
+        </p>
+      )}
 
       {/* Target box */}
       {tp && (

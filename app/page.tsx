@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/guard";
-import { loadRange, loadSetup, type Target } from "@/lib/data";
+import { loadLastSync, loadRange, loadSetup, type Target } from "@/lib/data";
 import { monthStart, previousPeriod, todayMY, type Bucket } from "@/lib/metrics";
 import Dashboard from "@/components/Dashboard";
 
@@ -18,10 +18,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const prev = previousPeriod(from, to);
   const tMonth = monthStart(to);
   const loadFrom = [prev.from, tMonth].sort()[0];
-  const [setup, data, target] = await Promise.all([
+  const [setup, data, target, lastSync] = await Promise.all([
     loadSetup(sb),
     loadRange(sb, loadFrom, to),
     sb.from("monthly_targets").select("*").eq("month", tMonth).maybeSingle(),
+    loadLastSync(sb),
   ]);
 
   return (
@@ -35,6 +36,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       bucket={bucket}
       acct={acct}
       today={today}
+      lastSync={lastSync}
       target={(target.data as Target | null) ?? null}
     />
   );
