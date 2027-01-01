@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, monthEnd, monthStart, todayMY, type Channel } from "@/lib/metrics";
+import { addDays, monthEnd, monthStart, todayMY, type Channel, type Project } from "@/lib/metrics";
 import { rm, shortDate } from "@/lib/format";
 
 type DayTotal = { date: string; sales: number; orders: number; enquiries: number };
@@ -20,7 +20,7 @@ type Values = Record<number, Record<Key, string>>;
 const blank = (): Record<Key, string> =>
   Object.fromEntries(FIELDS.map((f) => [f.key, ""])) as Record<Key, string>;
 
-export default function SalesEntryForm({ channels, userId }: { channels: Channel[]; userId: string }) {
+export default function SalesEntryForm({ channels, projects, userId }: { channels: Channel[]; projects: Project[]; userId: string }) {
   const [date, setDate] = useState(todayMY());
   const [values, setValues] = useState<Values>({});
   const [status, setStatus] = useState<string | null>(null);
@@ -113,7 +113,9 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
             </tr>
           </thead>
           <tbody>
-            {channels.map((c) => (
+            {projects.map((p) => ({ p, rows: channels.filter((c) => c.project === p.key) })).filter((g) => g.rows.length).map((g) => <Fragment key={g.p.key}>
+              <tr className="border-t border-gray-100 bg-brand-50"><th colSpan={1 + FIELDS.length} className="px-3 py-1.5 text-left text-xs font-semibold text-brand-700">{g.p.name}</th></tr>
+              {g.rows.map((c) => (
               <tr key={c.id} className="border-t border-gray-100">
                 <td className="px-3 py-2 font-medium">{c.name}{c.kind === "marketplace" && <span className="ml-1 text-xs text-gray-400">(sales only)</span>}</td>
                 {FIELDS.map((f) => (
@@ -127,7 +129,8 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
                   </td>
                 ))}
               </tr>
-            ))}
+              ))}
+            </Fragment>)}
             <tr className="border-t-2 border-gray-200 bg-gray-50 font-medium">
               <td className="px-3 py-2">Total</td>
               {FIELDS.map((f) => <td key={f.key} className="px-3 py-2 text-right num">{f.money ? rm(total(f.key), 2) : total(f.key)}</td>)}

@@ -47,16 +47,16 @@ Deno.serve(async (req: Request) => {
       pages = Number(res.headers.get("x-wp-totalpages") ?? 1);
     }
 
-    const { days, statuses, notGut } = summarise(orders);
+    const { days, statuses, unassigned } = summarise(orders);
     if (!dry_run) {
       await rpc("sync_sales", {
-        p_from: from, p_to: to, p_channels: ["Website"],
-        p_rows: Object.entries(days).map(([d, v]) => ({
-          d, channel: "Website", person: "Website", new_sales: v.sales, repeat_sales: 0, new_orders: v.orders, repeat_orders: 0,
-        })),
+        p_from: from, p_to: to, p_channels: ["Website", "Website (Skin)"],
+        p_rows: ([["Website", days.gut], ["Website (Skin)", days.skin]] as const).flatMap(([channel, byDay]) => Object.entries(byDay).map(([d, v]) => ({
+          d, channel, person: "Website", new_sales: v.sales, repeat_sales: 0, new_orders: v.orders, repeat_orders: 0,
+        }))),
       });
     }
-    return reply(200, { written: !dry_run, from, to, days, statuses, notGut, ...(dry_run ? { orders: detail(orders) } : {}) });
+    return reply(200, { written: !dry_run, from, to, days, statuses, unassigned, ...(dry_run ? { orders: detail(orders) } : {}) });
   } catch (e) {
     return reply(500, { error: e instanceof Error ? e.message : "Failed" });
   }

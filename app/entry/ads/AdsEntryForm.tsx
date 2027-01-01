@@ -1,14 +1,14 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, monthEnd, monthStart, todayMY, type AdAccount } from "@/lib/metrics";
+import { addDays, monthEnd, monthStart, todayMY, type AdAccount, type Project } from "@/lib/metrics";
 import { rm, shortDate } from "@/lib/format";
 
 type Hist = { entry_date: string; ad_account_id: number; spend: number; platform_leads: number | null };
 
 type V = Record<number, { spend: string; leads: string }>;
 
-export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }) {
+export default function AdsEntryForm({ adAccounts, projects }: { adAccounts: AdAccount[]; projects: Project[] }) {
   const [date, setDate] = useState(addDays(todayMY(), -1));
   const [values, setValues] = useState<V>({});
   const [status, setStatus] = useState<string | null>(null);
@@ -23,7 +23,7 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
     if (error) { setStatus(error.message); return; }
     const v: V = {};
     for (const a of adAccounts) v[a.id] = { spend: "", leads: "" };
-    for (const r of data ?? []) v[r.ad_account_id] = { spend: r.spend ? String(Number(r.spend)) : "", leads: r.platform_leads == null ? "" : String(r.platform_leads) };
+    for (const r of data ?? []) v[r.ad_account_id] = { spend: String(Number(r.spend)), leads: r.platform_leads == null ? "" : String(r.platform_leads) };
     setValues(v);
     const { data: au } = await sb.from("auto_ads_daily").select("entry_date, ad_account_id, spend, platform_leads").eq("entry_date", date);
     setAuto(new Map(((au ?? []) as Hist[]).map((r) => [r.ad_account_id, r])));
@@ -35,15 +35,20 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
 
   async function save() {
     setBusy(true); setStatus(null);
-    const rows = adAccounts.map((a) => ({
+    // Blank spend means "not entered", so it is never saved as RM 0
+    const blank = adAccounts.filter((a) => !values[a.id]?.spend);
+    const half = blank.find((a) => values[a.id]?.leads);
+    if (half) { setStatus(`Not saved: enter the amount spent for ${half.name} (0 if nothing was spent).`); setBusy(false); return; }
+    const rows = adAccounts.filter((a) => !blank.includes(a)).map((a) => ({
       entry_date: date, ad_account_id: a.id,
-      spend: values[a.id]?.spend ? Number(values[a.id].spend) : 0,
+      spend: Number(values[a.id].spend),
       platform_leads: values[a.id]?.leads === "" || values[a.id]?.leads == null ? null : Number(values[a.id].leads),
     }));
     if (rows.some((r) => Number.isNaN(r.spend) || r.spend < 0 || (r.platform_leads != null && (Number.isNaN(r.platform_leads) || r.platform_leads < 0)))) {
       setStatus("Please enter numbers of 0 or more only."); setBusy(false); return;
     }
-    const { error } = await sb.from("ad_entries").upsert(rows, { onConflict: "entry_date,ad_account_id" });
+    const saved = await sb.from("ad_entries").upsert(rows, { onConflict: "entry_date,ad_account_id" });
+    const { error } = saved.error ? saved : await sb.from("ad_entries").delete().eq("entry_date", date).in("ad_account_id", blank.map((a) => a.id));
     setBusy(false);
     setStatus(error ? `Not saved: ${error.message}` : "Saved.");
     if (!error) load();
@@ -55,7 +60,7 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-xl font-semibold">Enter ad spend</h1>
-          <p className="text-sm text-gray-500">Copy from Ads Manager for the selected day. Leave leads blank if you don&apos;t have the number yet.</p>
+          <p className="text-sm text-gray-500">Copy from Ads Manager for the selected day. Leave a box blank if you don&apos;t have the number yet, and enter 0 if nothing was spent.</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <button className="rounded border px-2 py-1.5 text-sm" onClick={() => setDate(addDays(date, -1))}>‹</button>
@@ -69,15 +74,18 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
             <tr><th className="px-3 py-2">Ad account</th><th className="px-3 py-2 text-right">Amount spent (RM)</th><th className="px-3 py-2 text-right">Ads Manager leads<br /><span className="normal-case font-normal">(new messaging conversations started)</span></th></tr>
           </thead>
           <tbody>
-            {adAccounts.map((a) => (
+            {projects.map((p) => ({ p, rows: adAccounts.filter((a) => a.project === p.key) })).filter((g) => g.rows.length).map((g) => <Fragment key={g.p.key}>
+              <tr className="border-t border-gray-100 bg-brand-50"><th colSpan={3} className="px-3 py-1.5 text-left text-xs font-semibold text-brand-700">{g.p.name}</th></tr>
+              {g.rows.map((a) => (
               <tr key={a.id} className="border-t border-gray-100">
                 <td className="px-3 py-2 font-medium">{a.name}{auto.has(a.id) && <span className="block text-xs font-normal text-gray-500">Automatic: {rm(Number(auto.get(a.id)!.spend), 2)}, {auto.get(a.id)!.platform_leads ?? "no"} leads. The dashboard uses this, not the figures keyed here.</span>}</td>
-                <td className="px-3 py-1.5 text-right"><input type="number" min={0} step="0.01" className={cell} placeholder="0.00"
+                <td className="px-3 py-1.5 text-right"><input type="number" min={0} step="0.01" className={cell} placeholder="blank = not entered"
                   value={values[a.id]?.spend ?? ""} onChange={(e) => setValues((p) => ({ ...p, [a.id]: { ...p[a.id], spend: e.target.value } }))} /></td>
                 <td className="px-3 py-1.5 text-right"><input type="number" min={0} step="1" className={cell} placeholder="blank = not entered"
                   value={values[a.id]?.leads ?? ""} onChange={(e) => setValues((p) => ({ ...p, [a.id]: { ...p[a.id], leads: e.target.value } }))} /></td>
               </tr>
-            ))}
+              ))}
+            </Fragment>)}
           </tbody>
         </table>
       </div>

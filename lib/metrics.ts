@@ -1,7 +1,11 @@
 // Pure metric calculations for the race report. No Supabase imports so it can be unit tested.
 
+export type Project = { key: string; name: string; sort_order: number };
+
 export type Channel = {
   id: number;
+  /** Project key, e.g. "gut" or "skin" */
+  project: string;
   name: string;
   kind: "chat" | "marketplace";
   owned: boolean;
@@ -10,7 +14,7 @@ export type Channel = {
   sort_order: number;
 };
 
-export type AdAccount = { id: number; name: string; active: boolean; sort_order: number };
+export type AdAccount = { id: number; project: string; name: string; active: boolean; sort_order: number };
 
 export type SalesRow = {
   entry_date: string;
@@ -118,6 +122,31 @@ export type Filter = {
   userId?: string;
 };
 
+/** Limit figures to one project and/or one ad account. No project = every project. */
+export function viewFilter(channels: Channel[], adAccounts: AdAccount[], project: string | null, acct: number | null): Filter {
+  if (!project && !acct) return {};
+  return {
+    channelIds: new Set(channels.filter((c) => (!project || c.project === project) && (!acct || c.ad_account_id === acct)).map((c) => c.id)),
+    adAccountIds: new Set(adAccounts.filter((a) => (!project || a.project === project) && (!acct || a.id === acct)).map((a) => a.id)),
+  };
+}
+
+/**
+ * Ad accounts whose channels brought sales or enquiries in the period while some days have no spend figure at all.
+ * Their cost and ROAS figures look better than they really are. A day entered as 0 is not missing.
+ */
+export function missingSpend(sales: SalesRow[], ads: AdRow[], channels: Channel[], adAccounts: AdAccount[], from: string, to: string) {
+  if (to < from) return [];
+  const has = new Set(ads.map((a) => `${a.entry_date}|${a.ad_account_id}`));
+  const acctOf = new Map(channels.map((c) => [c.id, c.ad_account_id]));
+  const busy = new Set(sales.filter((s) => s.entry_date >= from && s.entry_date <= to).map((s) => acctOf.get(s.channel_id)));
+  return adAccounts.filter((a) => a.active && busy.has(a.id)).flatMap((account) => {
+    let days = 0;
+    for (let d = from; d <= to; d = addDays(d, 1)) if (!has.has(`${d}|${account.id}`)) days++;
+    return days ? [{ account, days }] : [];
+  });
+}
+
 export function computeTotals(
   sales: SalesRow[],
   ads: AdRow[],
@@ -176,13 +205,15 @@ export function computeMetrics(
   filter: Filter = {},
 ): Metrics {
   const t = computeTotals(sales, ads, channels, filter);
-  const cpa = div(t.spend, t.orders);
+  // No spend means unknown or nothing to divide, so show a dash rather than a cost of RM 0
+  const cost = (count: number) => (t.spend > 0 ? div(t.spend, count) : null);
+  const cpa = cost(t.orders);
   const aov = div(t.chatSales, t.orders);
   const { manualNewOnLeadDays, ...totals } = t;
   return {
     ...totals,
-    cplManual: div(t.spend, t.adNewEnquiries),
-    cplAllMessages: div(t.spend, t.enquiries),
+    cplManual: cost(t.adNewEnquiries),
+    cplAllMessages: cost(t.enquiries),
     cplAdsManager: div(t.spendWithLeads, t.platformLeads),
     adsManagerGap: manualNewOnLeadDays > 0 && t.platformLeads > 0 ? t.platformLeads / manualNewOnLeadDays - 1 : null,
     newConversion: div(t.newOrders, t.newEnquiries),
@@ -192,7 +223,7 @@ export function computeMetrics(
     chatRoas: div(t.chatSales, t.spend),
     overallRoas: div(t.totalSales, t.spend),
     cpa,
-    costPerNewCustomer: div(t.spend, t.newOrders),
+    costPerNewCustomer: cost(t.newOrders),
     aov,
     aovAfterAdCost: aov != null && cpa != null ? aov - cpa : null,
     repeatShare: div(t.chatRepeatSales, t.chatSales),

@@ -15,13 +15,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const bucket: Bucket = sp.bucket === "week" || sp.bucket === "month" ? sp.bucket : "day";
   const acct = sp.acct && /^\d+$/.test(sp.acct) ? Number(sp.acct) : null;
 
+  const view = sp.project && /^[a-z0-9-]+$/.test(sp.project) ? sp.project : "gut";
+
   const prev = previousPeriod(from, to);
   const tMonth = monthStart(to);
   const loadFrom = [prev.from, tMonth].sort()[0];
-  const [setup, data, target, lastSync] = await Promise.all([
+  const [setup, data, targets, lastSync] = await Promise.all([
     loadSetup(sb),
     loadRange(sb, loadFrom, to),
-    sb.from("monthly_targets").select("*").eq("month", tMonth).maybeSingle(),
+    sb.from("monthly_targets").select("*").eq("month", tMonth),
     loadLastSync(sb),
   ]);
 
@@ -34,10 +36,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       to={to}
       prev={prev}
       bucket={bucket}
+      view={view === "all" || setup.projects.some((x) => x.key === view) ? view : "gut"}
       acct={acct}
       today={today}
       lastSync={lastSync}
-      target={(target.data as Target | null) ?? null}
+      targets={(targets.data ?? []) as Target[]}
     />
   );
 }

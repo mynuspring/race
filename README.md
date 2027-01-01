@@ -1,6 +1,9 @@
 # NuSpring Race Report
 
-Web app that replaces the manual "Gut All Platform Race Report" Excel sheet.
+Web app that replaces the manual "Gut All Platform Race Report" Excel sheet, for Gut Health and Skin Health.
+
+The dashboard switches between **Gut Health**, **Skin Health** and **All**. Each channel, ad account and monthly target belongs to one project
+(`projects` table). Sales follow the product sold, enquiries the ad, and spend the ad account.
 
 - **Sales staff** enter their own daily sales, orders and enquiries per channel (new vs repeat).
 - **Ads specialist** enters daily ad spend and the Ads Manager "new messaging conversations started" count per ad account.
@@ -31,7 +34,7 @@ All in `lib/metrics.ts` (tested in `lib/metrics.test.ts`, `npm test`).
 
 ## Setup
 
-1. Create a Supabase project and run the files in `supabase/migrations` in order.
+1. Create a Supabase project and run the files in `supabase/migrations` in order. On an existing install, deploy the app between 0006 and 0007 (see the note in 0007).
 2. In Supabase → Authentication → URL Configuration, set the Site URL to the deployed app URL and add `<app-url>/auth/callback` to Redirect URLs.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (see `.env.example`) in Vercel.
 4. The first person to sign up becomes admin. Everyone after that starts as "pending" until the admin gives them a role.
