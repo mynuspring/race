@@ -13,6 +13,7 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
   const [values, setValues] = useState<V>({});
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [auto, setAuto] = useState<Map<number, Hist>>(new Map());
   const [hist, setHist] = useState<Hist[]>([]);
   const sb = createClient();
 
@@ -24,6 +25,8 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
     for (const a of adAccounts) v[a.id] = { spend: "", leads: "" };
     for (const r of data ?? []) v[r.ad_account_id] = { spend: r.spend ? String(Number(r.spend)) : "", leads: r.platform_leads == null ? "" : String(r.platform_leads) };
     setValues(v);
+    const { data: au } = await sb.from("auto_ads_daily").select("entry_date, ad_account_id, spend, platform_leads").eq("entry_date", date);
+    setAuto(new Map(((au ?? []) as Hist[]).map((r) => [r.ad_account_id, r])));
     const { data: h } = await sb.from("ad_entries").select("entry_date, ad_account_id, spend, platform_leads")
       .gte("entry_date", monthStart(date)).lte("entry_date", monthEnd(date)).order("entry_date", { ascending: false });
     setHist((h ?? []) as Hist[]);
@@ -68,7 +71,7 @@ export default function AdsEntryForm({ adAccounts }: { adAccounts: AdAccount[] }
           <tbody>
             {adAccounts.map((a) => (
               <tr key={a.id} className="border-t border-gray-100">
-                <td className="px-3 py-2 font-medium">{a.name}</td>
+                <td className="px-3 py-2 font-medium">{a.name}{auto.has(a.id) && <span className="block text-xs font-normal text-gray-500">Automatic: {rm(Number(auto.get(a.id)!.spend), 2)}, {auto.get(a.id)!.platform_leads ?? "no"} leads. The dashboard uses this, not the figures keyed here.</span>}</td>
                 <td className="px-3 py-1.5 text-right"><input type="number" min={0} step="0.01" className={cell} placeholder="0.00"
                   value={values[a.id]?.spend ?? ""} onChange={(e) => setValues((p) => ({ ...p, [a.id]: { ...p[a.id], spend: e.target.value } }))} /></td>
                 <td className="px-3 py-1.5 text-right"><input type="number" min={0} step="1" className={cell} placeholder="blank = not entered"

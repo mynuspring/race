@@ -25,6 +25,7 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
   const [values, setValues] = useState<Values>({});
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [auto, setAuto] = useState<{ sales: Set<number>; enquiries: Set<number> }>({ sales: new Set(), enquiries: new Set() });
   const [hist, setHist] = useState<DayTotal[]>([]);
   const sb = createClient();
 
@@ -38,6 +39,11 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
       v[r.channel_id] = Object.fromEntries(FIELDS.map((f) => [f.key, r[f.key] ? String(Number(r[f.key])) : ""])) as Record<Key, string>;
     }
     setValues(v);
+    const [as, ae] = await Promise.all([
+      sb.from("auto_sales_daily").select("channel_id").eq("entry_date", date),
+      sb.from("auto_enquiries_daily").select("channel_id").eq("entry_date", date),
+    ]);
+    setAuto({ sales: new Set((as.data ?? []).map((r) => r.channel_id)), enquiries: new Set((ae.data ?? []).map((r) => r.channel_id)) });
     const { data: h } = await sb.from("sales_entries").select("*").eq("user_id", userId)
       .gte("entry_date", monthStart(date)).lte("entry_date", monthEnd(date));
     const by = new Map<string, DayTotal>();
@@ -81,6 +87,8 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
   }
 
   const total = (k: Key) => channels.reduce((s, c) => s + (Number(values[c.id]?.[k]) || 0), 0);
+  const isAuto = (cid: number, k: Key) =>
+    k === "new_enquiries" ? auto.enquiries.has(cid) : k !== "existing_enquiries" && auto.sales.has(cid);
   const cell = "w-full rounded border border-gray-300 px-2 py-1.5 text-right num focus:border-brand-500 focus:outline-none";
 
   return (
@@ -88,7 +96,7 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-xl font-semibold">Enter my sales</h1>
-          <p className="text-sm text-gray-500">Your own figures for the day. Saving again updates them.</p>
+          <p className="text-sm text-gray-500">Your own figures for the day. Saving again updates them. Fields marked &quot;automatic&quot; are filled in for you.</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <button className="rounded border px-2 py-1.5 text-sm" onClick={() => setDate(addDays(date, -1))}>‹</button>
@@ -110,7 +118,9 @@ export default function SalesEntryForm({ channels, userId }: { channels: Channel
                 <td className="px-3 py-2 font-medium">{c.name}{c.kind === "marketplace" && <span className="ml-1 text-xs text-gray-400">(sales only)</span>}</td>
                 {FIELDS.map((f) => (
                   <td key={f.key} className="px-2 py-1.5">
-                    {f.chatOnly && c.kind === "marketplace" ? <span className="block text-right text-gray-300">–</span> : (
+                    {f.chatOnly && c.kind === "marketplace" ? <span className="block text-right text-gray-300">–</span> : isAuto(c.id, f.key) ? (
+                      <span className="block py-1.5 text-right text-xs text-gray-400" title="Filled in automatically. See the dashboard.">automatic</span>
+                    ) : (
                       <input inputMode="decimal" type="number" min={0} step={f.money ? "0.01" : "1"} className={cell}
                         value={values[c.id]?.[f.key] ?? ""} onChange={(e) => set(c.id, f.key, e.target.value)} placeholder="0" />
                     )}

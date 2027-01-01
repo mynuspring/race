@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeMetrics, previousPeriod, series, targetProgress, weekStart, type Channel, type SalesRow, type AdRow } from "./metrics.ts";
+import { computeMetrics, mergeAds, mergeSales, previousPeriod, series, targetProgress, weekStart, type Channel, type SalesRow, type AdRow } from "./metrics.ts";
 
 const channels: Channel[] = [
   { id: 1, name: "Facebook", kind: "chat", owned: true, ad_account_id: 10, active: true, sort_order: 1 },
@@ -73,4 +73,25 @@ test("weekly series fills buckets", () => {
   assert.deepEqual(s.map((x) => x.key), ["2026-10-26", "2026-11-02", "2026-11-09"]);
   assert.equal(s[0].chatSales, 5155.2);
   assert.equal(s[1].spend, 0);
+});
+
+test("automatic figures replace keyed ones per day and channel, never double count", () => {
+  const auto = { entry_date: "2026-11-01", new_sales: 0, repeat_sales: 0, new_orders: 0, repeat_orders: 0 };
+  const merged = mergeSales(
+    [...sales1, row({ channel_id: 5, new_sales: 1848 }), row({ entry_date: "2026-11-02", repeat_sales: 500, repeat_orders: 1 })],
+    [{ ...auto, channel_id: 1, sales_person: "" }, { ...auto, channel_id: 1, sales_person: "A", new_sales: 1087, new_orders: 1 }, { ...auto, channel_id: 2, sales_person: "" }],
+    [{ entry_date: "2026-11-01", channel_id: 2, new_enquiries: 11 }],
+  );
+  const m = computeMetrics(merged, [], channels);
+  assert.equal(m.chatSales, 1087 + 500); // 1 Nov keyed FB/WA sales replaced, 2 Nov kept
+  assert.equal(m.orders, 2);
+  assert.equal(m.newEnquiries, 16 + 11 + 2); // FB and LP keyed counts kept, WA replaced
+  assert.equal(m.marketplaceSales, 1848);
+});
+
+test("automatic ad spend replaces keyed spend and keeps keyed leads when missing", () => {
+  const merged = mergeAds(ads1, [{ entry_date: "2026-11-01", ad_account_id: 10, spend: 1600, platform_leads: null }]);
+  const m = computeMetrics([], merged, channels);
+  assert.ok(Math.abs(m.spend - 1656.78) < 1e-9);
+  assert.equal(m.platformLeads, 46);
 });

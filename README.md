@@ -7,6 +7,11 @@ Web app that replaces the manual "Gut All Platform Race Report" Excel sheet.
 - **Everyone** sees the dashboard: month target, KPIs with comparison to the previous period, trend chart, and daily / weekly / monthly breakdowns by ad account, channel and salesperson.
 - **Admin** approves staff, assigns roles, adds KOL channels and ad accounts, and sets monthly targets.
 
+## Automatic figures
+
+Chat sales, new enquiries and ad spend are filled in by a daily sync. See [docs/daily-sync.md](docs/daily-sync.md)
+for sources and rules. Automatic figures replace keyed ones on the dashboard for the same day and channel; keyed rows are kept.
+
 ## Metric definitions
 
 All in `lib/metrics.ts` (tested in `lib/metrics.test.ts`, `npm test`).
@@ -26,7 +31,7 @@ All in `lib/metrics.ts` (tested in `lib/metrics.test.ts`, `npm test`).
 
 ## Setup
 
-1. Create a Supabase project and run `supabase/migrations/0001_init.sql`.
+1. Create a Supabase project and run the files in `supabase/migrations` in order.
 2. In Supabase → Authentication → URL Configuration, set the Site URL to the deployed app URL and add `<app-url>/auth/callback` to Redirect URLs.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (see `.env.example`) in Vercel.
 4. The first person to sign up becomes admin. Everyone after that starts as "pending" until the admin gives them a role.
