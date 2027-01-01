@@ -19,7 +19,7 @@ Read only order references and totals from the CRM. Never copy names, phone numb
 ## 1. Sales
 
 Rules:
-- Paid Shopify orders, dated by order time in Asia/Kuala_Lumpur, valued at `amount_paid`. Pharmacy imports are excluded.
+- Paid Shopify orders, dated by order time in Asia/Kuala_Lumpur, valued at `amount_paid`. Pharmacy sales are a separate step, below.
 - Gut orders only: at least one charged line that is not skin, snow, ovine, collagen or shipping. The whole order then counts.
 - New customer: no earlier paid order of any kind in the CRM. Otherwise returning. The CRM decides this, not the Shopify tag.
 
@@ -65,22 +65,36 @@ Orders with no channel tag count under WhatsApp, as "Not tagged". Then in the ra
 select sync_sales('FROM', 'TO', array['Facebook', 'WhatsApp (click-to-WA ads)', 'Lee Ping (KOL)'], 'ROWS'::jsonb);
 ```
 
+### Pharmacy (O2O) sales
+
+Outlet sales are in the CRM as `source = 'pharmacy_import'`, loaded when someone uploads the outlet report, so they arrive in batches.
+Sync them separately, from the later of 2026-11-25 and the first day of last month, up to the latest pharmacy order date in the CRM.
+Never go past that date: later days are not zero, they are not uploaded yet. Report the date the figures reach.
+
+Use the query above with `o.source = 'pharmacy_import'`, without the tags, with channel `Pharmacy (O2O)` and person `Pharmacy outlets`. Then:
+
+```sql
+select max((ordered_at at time zone 'Asia/Kuala_Lumpur')::date) from orders where source = 'pharmacy_import' and status = 'paid';  -- CRM
+select sync_sales('FROM', 'LATEST', array['Pharmacy (O2O)'], 'ROWS'::jsonb);  -- race report
+```
+
 ## 2. New enquiries
 
 For each day, `get_conversions_report` with `view=ads`, `start_date = end_date = day`, `compare=false`:
 
-- Facebook = `current.leads` for channel `fb_messenger-329081690297879` (`page_size=1`).
+- Facebook = `current.leads` for channel `fb_messenger-329081690297879` (`page_size=25`, all pages), minus the O2O leads.
 - WhatsApp = `current.leads` summed over `wa_api-101548509553276`, `wa_api-1061197103745940` and `wa_api-1068212056375764`
   (`page_size=25`, all pages), minus the leads of ads that are recruitment (name contains 招聘) or skin
   (name contains ovine, collagen, skin, snow, 皮肤, 羊胎素 or 湿疹, or `source_id` ends in `0643`).
   Ad names can arrive garbled (UTF-8 read as Latin-1); decode them before matching, and judge new ads by what they advertise.
-- Ads for partner pharmacies (names with O2O) are counted.
+- Also take the O2O leads off WhatsApp.
+- Pharmacy (O2O) = leads, on Facebook and WhatsApp together, of ads with "O2O" in the name.
 
 Do not use the inbox "new tickets" or "new contacts" counts: they jump by thousands on bulk sends.
 Strive has no usable Facebook ad leads before 2026-12-01, and none for WhatsApp before 2026-12-09. Write nothing for those days.
 
 ```sql
-select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":50}]'::jsonb);
+select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":35},{"d":"2026-12-30","channel":"Pharmacy (O2O)","n":15}]'::jsonb);
 ```
 
 ## 3. Ad spend
@@ -96,12 +110,13 @@ With `ads_get_ad_entities`, `time_increment="1"`, fields `amount_spent` and
 1. `level=ad_account` for the window gives the daily account totals.
 2. `level=campaign` with `amount_spent` above 0 gives every campaign per day. Follow `pagination.next_cursor` to the end.
    The campaign totals must add up to the account total for each day; if they do not, stop and report it.
-3. Per day: spend = account total minus campaigns with "O2O" or "HIRING" in the name. Leads = the same, for conversations started.
+3. Per day: "NuSpring Meta Ads" = account total minus campaigns with "O2O" or "HIRING" in the name.
+   "Pharmacy (O2O) Ads" = the campaigns with "O2O" in the name. Leads = the same, for conversations started.
 
 Large results are saved to a file; add them up with a script. A day with no spend is written as 0.
 
 ```sql
-select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06,"leads":41}]'::jsonb);
+select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06,"leads":41},{"d":"2026-12-30","account":"Pharmacy (O2O) Ads","spend":98.30,"leads":17}]'::jsonb);
 ```
 
 "Lee Ping Ads" runs in a different account that has not been identified. Do not sync it; it stays keyed.
