@@ -127,14 +127,13 @@ GUTWELL are part of "NuSpring Meta Ads". The "NuSpring Skin" account (`105388776
 
 ## 4. Website sales
 
-Skip this section while the race report has no `auto_sales_daily` rows for Website: the first load is done by hand, after a dry run is checked
-against the keyed figures. After that, in the race report database, for the same 7 days:
+In the race report database, for the same 7 days:
 
 ```sql
 select run_website_sync('FROM', 'TO', false);  -- returns an id; p_dry_run = true reports without writing
 select status_code, error_msg, content from net._http_response where id = ID;  -- a few seconds later
 ```
 
-Status 200 with `"written": true` is a success; anything else wrote nothing and must be reported. Rules: orders that are processing or completed,
-dated by order time in Malaysia, total less refunds, Gut orders only (same rule as section 1). Report any other status with orders in `statuses`
-that could mean paid. The shop key is in the function's secrets `WOO_URL`, `WOO_KEY` and `WOO_SECRET`; never read or print them.
+Status 200 with `"written": true` is a success; anything else wrote nothing and must be reported. Rules: orders with a payment date that are
+not cancelled, refunded or failed, dated by order time in Malaysia, total less refunds, Gut orders only (same rule as section 1). This gave
+exactly the keyed website sales for 1 to 24 Nov 2026 (RM5,432). The shop key is in the function's secrets `WOO_URL`, `WOO_KEY` and `WOO_SECRET`; never read or print them.

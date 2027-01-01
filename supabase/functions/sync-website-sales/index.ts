@@ -1,6 +1,6 @@
 // Reads WooCommerce orders (GET only) and writes daily website sales totals. Started by public.run_website_sync().
 // Secrets: WOO_URL, WOO_KEY, WOO_SECRET (a WooCommerce REST API key with Read permission).
-import { summarise, type WooOrder } from "./orders.ts";
+import { detail, summarise, type WooOrder } from "./orders.ts";
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -36,7 +36,7 @@ Deno.serve(async (req: Request) => {
     for (let page = 1, pages = 1; page <= pages; page++) {
       const q = new URLSearchParams({
         after: gmt(start - 1000), before: gmt(end), dates_are_gmt: "true", status: "any", per_page: "100", page: String(page),
-        orderby: "id", order: "asc", _fields: "id,status,currency,date_created_gmt,total,refunds,line_items",
+        orderby: "id", order: "asc", _fields: "id,status,currency,date_created_gmt,date_paid_gmt,payment_method,total,refunds,line_items",
       });
       const res = await fetch(`${site.origin}${site.pathname.replace(/\/+$/, "")}/wp-json/wc/v3/orders?${q}`, {
         headers: { Authorization: `Basic ${btoa(`${key}:${secret}`)}`, Accept: "application/json" },
@@ -56,7 +56,7 @@ Deno.serve(async (req: Request) => {
         })),
       });
     }
-    return reply(200, { written: !dry_run, from, to, days, statuses, notGut });
+    return reply(200, { written: !dry_run, from, to, days, statuses, notGut, ...(dry_run ? { orders: detail(orders) } : {}) });
   } catch (e) {
     return reply(500, { error: e instanceof Error ? e.message : "Failed" });
   }

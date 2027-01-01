@@ -3,13 +3,15 @@ export type WooOrder = {
   status: string;
   currency: string;
   date_created_gmt: string;
+  date_paid_gmt: string | null;
+  payment_method: string;
   total: string;
   refunds?: { total: string }[];
   line_items: { name: string; total: string }[];
 };
 
-/** Paid in WooCommerce terms. Refunded, cancelled, failed, pending and on-hold orders do not count. */
-const PAID = ["processing", "completed"];
+/** An order counts once it has a payment date, whatever its status: the courier plugin adds its own, such as jnt-pending. */
+const VOID = ["cancelled", "refunded", "failed"];
 /** Same Gut-only rule as the CRM sales: one charged line that is none of these makes the whole order count. */
 const NOT_GUT = /skin|snow|ovine|collagen|shipping/i;
 
@@ -22,7 +24,7 @@ export function summarise(orders: WooOrder[]) {
   let notGut = 0;
   for (const o of orders) {
     statuses[o.status] = (statuses[o.status] ?? 0) + 1;
-    if (!PAID.includes(o.status)) continue;
+    if (!o.date_paid_gmt || VOID.includes(o.status)) continue;
     if (o.currency !== "MYR") throw new Error(`Order in ${o.currency}, expected MYR`);
     if (!o.line_items.some((l) => Number(l.total) > 0 && !NOT_GUT.test(l.name))) { notGut++; continue; }
     const refunded = (o.refunds ?? []).reduce((s, r) => s + Math.abs(Number(r.total)), 0);
@@ -32,3 +34,9 @@ export function summarise(orders: WooOrder[]) {
   }
   return { days, statuses, notGut };
 }
+
+/** One line per order for checking the rules in a dry run. No customer details. */
+export const detail = (orders: WooOrder[]) => orders.map((o) => ({
+  d: malaysiaDate(o.date_created_gmt), status: o.status, paid: !!o.date_paid_gmt, method: o.payment_method, total: o.total,
+  refunds: (o.refunds ?? []).length, items: o.line_items.map((l) => `${l.name}: ${l.total}`),
+}));
