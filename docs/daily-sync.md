@@ -85,10 +85,21 @@ select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":50}]'::jsonb)
 
 ## 3. Ad spend
 
-From Meta Ads, per day and ad account: amount spent (MYR) and "messaging conversations started".
+"NuSpring Meta Ads" is the Meta account "NuSpring+ GUTWELL", id `319342754533708`. The team's own figures leave out the
+partner-pharmacy (O2O) campaigns: account spend minus O2O campaigns matched the keyed spend for 1 to 22 Nov 2026.
+
+With `ads_get_ad_entities`, `time_increment="1"`, fields `amount_spent` and
+`actions:onsite_conversion.messaging_conversation_started_7d`:
+
+1. `level=ad_account` for the window gives the daily account totals.
+2. `level=campaign` with `amount_spent` above 0 gives every campaign per day. Follow `pagination.next_cursor` to the end.
+   The campaign totals must add up to the account total for each day; if they do not, stop and report it.
+3. Per day: spend = account total minus campaigns with "O2O" or "HIRING" in the name. Leads = the same, for conversations started.
+
+Large results are saved to a file; add them up with a script. A day with no spend is written as 0.
 
 ```sql
-select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":0,"leads":0}]'::jsonb);
+select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06,"leads":41}]'::jsonb);
 ```
 
-Which Meta accounts are "NuSpring Meta Ads" and "Lee Ping Ads" still has to be confirmed. Until then, do not sync spend.
+"Lee Ping Ads" runs in a different account that has not been identified. Do not sync it; it stays keyed.
