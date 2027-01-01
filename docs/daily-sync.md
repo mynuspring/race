@@ -86,7 +86,9 @@ select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":50}]'::jsonb)
 ## 3. Ad spend
 
 "NuSpring Meta Ads" is the Meta account "NuSpring+ GUTWELL", id `319342754533708`. The team's own figures leave out the
-partner-pharmacy (O2O) campaigns: account spend minus O2O campaigns matched the keyed spend for 1 to 22 Nov 2026.
+partner-pharmacy (O2O) campaigns: account spend minus O2O campaigns matched the keyed spend for 1 to 22 Nov and 2 to 3 Dec 2026 to
+within RM9 a day (0.1% in total). Leads do not match as closely: for 1 to 19 Nov this rule gives 903 against 739 keyed, and the
+reason is not known.
 
 With `ads_get_ad_entities`, `time_increment="1"`, fields `amount_spent` and
 `actions:onsite_conversion.messaging_conversation_started_7d`:
