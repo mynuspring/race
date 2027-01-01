@@ -72,10 +72,12 @@ For each day, `get_conversions_report` with `view=ads`, `start_date = end_date =
 - Facebook = `current.leads` for channel `fb_messenger-329081690297879` (`page_size=1`).
 - WhatsApp = `current.leads` summed over `wa_api-101548509553276`, `wa_api-1061197103745940` and `wa_api-1068212056375764`
   (`page_size=25`, all pages), minus the leads of ads that are recruitment (name contains 招聘) or skin
-  (name contains ovine, collagen, skin or snow, or `source_id` ends in `0643`).
+  (name contains ovine, collagen, skin, snow, 皮肤, 羊胎素 or 湿疹, or `source_id` ends in `0643`).
+  Ad names can arrive garbled (UTF-8 read as Latin-1); decode them before matching, and judge new ads by what they advertise.
+- Ads for partner pharmacies (names with O2O) are counted.
 
 Do not use the inbox "new tickets" or "new contacts" counts: they jump by thousands on bulk sends.
-Strive has no usable ad leads before 2026-12-01.
+Strive has no usable Facebook ad leads before 2026-12-01, and none for WhatsApp before 2026-12-09. Write nothing for those days.
 
 ```sql
 select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":50}]'::jsonb);
