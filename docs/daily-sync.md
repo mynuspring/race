@@ -9,7 +9,8 @@ dashboard uses the automatic figure wherever one exists for that day and channel
 | Chat sales and orders, new vs returning | NuSpring CRM (`orders`, `order_lines`), with channel and salesperson from the Shopify order | `sync_sales` |
 | New enquiries | Strive, contacts who came in from ads | `sync_enquiries` |
 | Ad spend, new messaging conversations started | Meta Ads | `sync_ads` |
-| Shopee, website, other partners, existing-customer enquiries | Not automated, keyed by hand | |
+| Website sales | WooCommerce, read by the `sync-website-sales` function | `run_website_sync` |
+| Shopee, other partners, existing-customer enquiries | Not automated, keyed by hand | |
 
 Each run covers the last 7 complete days in Malaysia time (not today), so late payments, refunds and edits
 correct themselves. Pharmacy sales use a longer window (see section 1). Sales up to 24 Nov 2026 stay as imported from Excel: never sync a date before 2026-11-25.
@@ -123,3 +124,17 @@ select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06
 
 "Lee Ping Ads" is a separate Meta account that is not connected yet. Do not sync it; it stays keyed. Campaigns named Lee Ping inside
 GUTWELL are part of "NuSpring Meta Ads". The "NuSpring Skin" account (`1053887763867073`) is left out: this report is Gut only.
+
+## 4. Website sales
+
+Skip this section while the race report has no `auto_sales_daily` rows for Website: the first load is done by hand, after a dry run is checked
+against the keyed figures. After that, in the race report database, for the same 7 days:
+
+```sql
+select run_website_sync('FROM', 'TO', false);  -- returns an id; p_dry_run = true reports without writing
+select status_code, error_msg, content from net._http_response where id = ID;  -- a few seconds later
+```
+
+Status 200 with `"written": true` is a success; anything else wrote nothing and must be reported. Rules: orders that are processing or completed,
+dated by order time in Malaysia, total less refunds, Gut orders only (same rule as section 1). Report any other status with orders in `statuses`
+that could mean paid. The shop key is in the function's secrets `WOO_URL`, `WOO_KEY` and `WOO_SECRET`; never read or print them.
