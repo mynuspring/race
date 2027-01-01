@@ -3,17 +3,20 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  addDays, AUTO, computeMetrics, monthEnd, monthStart, series, targetProgress, weekStart,
-  type AdAccount, type AdRow, type Bucket, type Channel, type Filter, type Metrics, type SalesRow,
+  addDays, AUTO, computeMetrics, missingSpend, monthEnd, monthStart, series, targetProgress, viewFilter, weekStart,
+  type AdAccount, type AdRow, type Bucket, type Channel, type Metrics, type Project, type SalesRow,
 } from "@/lib/metrics";
 import type { LastSync, Profile, Target } from "@/lib/data";
 import { n, pct, rm, shortDate, x } from "@/lib/format";
 
 type Props = {
+  projects: Project[];
+  /** A project key, or "all" */
+  view: string;
   channels: Channel[]; adAccounts: AdAccount[]; profiles: Profile[];
   sales: SalesRow[]; ads: AdRow[];
   from: string; to: string; prev: { from: string; to: string };
-  bucket: Bucket; acct: number | null; today: string; lastSync: LastSync; target: Target | null;
+  bucket: Bucket; acct: number | null; today: string; lastSync: LastSync; targets: Target[];
 };
 
 type MetricKey = keyof Metrics;
@@ -21,7 +24,7 @@ type Def = { key: MetricKey; label: string; fmt: (v: number | null) => string; g
 
 const DEFS: Def[] = [
   { key: "totalSales", label: "Total sales", fmt: (v) => rm(v), good: "up", hint: "Chat sales + Shopee + website" },
-  { key: "spend", label: "Ad spend", fmt: (v) => rm(v), good: "down", hint: "All ad accounts" },
+  { key: "spend", label: "Ad spend", fmt: (v) => rm(v), good: "down", hint: "All ad accounts in this view" },
   { key: "newEnquiries", label: "New enquiries", fmt: (v) => n(v), good: "up", hint: "New conversations from ads (Strive), or the team's count where keyed" },
   { key: "cplManual", label: "Cost per new enquiry", fmt: (v) => rm(v, 2), good: "down", hint: "Spend ÷ new enquiries from ad-funded channels" },
   { key: "cplAdsManager", label: "Cost per lead (Ads Manager)", fmt: (v) => rm(v, 2), good: "down", hint: "Spend ÷ Ads Manager new messaging conversations, on days entered" },
@@ -64,16 +67,18 @@ export default function Dashboard(p: Props) {
   const [chartKey, setChartKey] = useState<MetricKey>("cplManual");
   const [chartKey2, setChartKey2] = useState<MetricKey | "">("cplAdsManager");
 
+  const project = p.view === "all" ? null : p.view;
+  const viewName = p.projects.find((x) => x.key === project)?.name ?? "All projects";
+  const accounts = p.adAccounts.filter((a) => !project || a.project === project);
+  const acct = accounts.some((a) => a.id === p.acct) ? p.acct : null;
+
   const go = (patch: Record<string, string | null>) => {
-    const q = new URLSearchParams({ from: p.from, to: p.to, bucket: p.bucket, ...(p.acct ? { acct: String(p.acct) } : {}) });
+    const q = new URLSearchParams({ from: p.from, to: p.to, bucket: p.bucket, project: p.view, ...(acct ? { acct: String(acct) } : {}) });
     for (const [k, v] of Object.entries(patch)) (v == null ? q.delete(k) : q.set(k, v));
     router.push(`/?${q.toString()}`);
   };
 
-  const filter: Filter = useMemo(() => {
-    if (!p.acct) return {};
-    return { adAccountIds: new Set([p.acct]), channelIds: new Set(p.channels.filter((c) => c.ad_account_id === p.acct).map((c) => c.id)) };
-  }, [p.acct, p.channels]);
+  const filter = useMemo(() => viewFilter(p.channels, p.adAccounts, project, acct), [p.channels, p.adAccounts, project, acct]);
 
   const inRange = <T extends { entry_date: string }>(rows: T[], f: string, t: string) => rows.filter((r) => r.entry_date >= f && r.entry_date <= t);
   const cur = useMemo(() => {
@@ -84,11 +89,17 @@ export default function Dashboard(p: Props) {
     [p.sales, p.ads, p.prev, p.channels, filter]);
   const rows = useMemo(() => series(cur.s, cur.a, p.channels, p.from, p.to, p.bucket, filter), [cur, p.channels, p.from, p.to, p.bucket, filter]);
 
-  // Month target box (whole business, month of the "to" date)
+  // Month target box (whole project, month of the "to" date). "All" needs a target for every project, or the total would mislead.
   const tMonth = monthStart(p.to);
-  const monthM = computeMetrics(inRange(p.sales, tMonth, p.to), inRange(p.ads, tMonth, p.to), p.channels);
-  const tp = p.target ? targetProgress(Number(p.target.sales_target), monthM.totalSales, tMonth, p.today) : null;
-  const spendBudget = p.target ? Number(p.target.ad_spend_target) : 0;
+  const monthM = computeMetrics(inRange(p.sales, tMonth, p.to), inRange(p.ads, tMonth, p.to), p.channels, viewFilter(p.channels, p.adAccounts, project, null));
+  const targets = p.targets.filter((t) => !project || t.project === project);
+  const hasTarget = targets.length > 0 && targets.length === (project ? 1 : p.projects.length);
+  const tp = hasTarget ? targetProgress(targets.reduce((s, t) => s + Number(t.sales_target), 0), monthM.totalSales, tMonth, p.today) : null;
+  const spendBudget = targets.reduce((s, t) => s + Number(t.ad_spend_target), 0);
+
+  // Today is not synced or entered yet, so it does not count as missing
+  const lastFull = p.to < p.today ? p.to : addDays(p.today, -1);
+  const noSpend = missingSpend(cur.s, cur.a, p.channels, accounts.filter((a) => !acct || a.id === acct), p.from, lastFull);
 
   const presets: { label: string; from: string; to: string }[] = [
     { label: "Today", from: p.today, to: p.today },
@@ -103,11 +114,22 @@ export default function Dashboard(p: Props) {
   const chartData = rows.map((r) => ({ name: p.bucket === "month" ? r.key.slice(0, 7) : shortDate(r.key), a: r[chartKey] as number | null, b: chartKey2 ? (r[chartKey2] as number | null) : null }));
 
   const nameOf = (uid: string) => { if (uid.startsWith(AUTO)) return uid.slice(AUTO.length) || "Strive enquiries (not split by person)"; const pr = p.profiles.find((x) => x.id === uid); return pr ? pr.full_name || pr.email || "Unknown" : "Unknown"; };
-  const userIds = [...new Set(cur.s.map((r) => r.user_id))];
+  const userIds = [...new Set(cur.s.filter((r) => !filter.channelIds || filter.channelIds.has(r.channel_id)).map((r) => r.user_id))];
   const chatChannels = p.channels.filter((c) => !filter.channelIds || filter.channelIds.has(c.id));
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="Project" className="inline-flex rounded-lg border border-gray-300 bg-white p-1">
+          {[...p.projects, { key: "all", name: "All" }].map((x) => (
+            <button key={x.key} aria-pressed={p.view === x.key} onClick={() => go({ project: x.key, acct: null })}
+              className={`rounded-md px-4 py-1.5 text-sm font-medium ${p.view === x.key ? "bg-brand-600 text-white" : "text-gray-600 hover:bg-gray-100"}`}>
+              {x.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Controls */}
       <div className="flex flex-wrap items-center gap-2">
         {presets.map((pr) => (
@@ -121,14 +143,14 @@ export default function Dashboard(p: Props) {
           <span>to</span>
           <input type="date" value={p.to} onChange={(e) => e.target.value && go({ to: e.target.value })} className="rounded border border-gray-300 px-2 py-1" />
         </div>
-        <select value={p.acct ?? ""} onChange={(e) => go({ acct: e.target.value || null })} className="rounded border border-gray-300 bg-white px-2 py-1 text-sm">
+        <select aria-label="Ad account" value={acct ?? ""} onChange={(e) => go({ acct: e.target.value || null })} className="rounded border border-gray-300 bg-white px-2 py-1 text-sm">
           <option value="">All ad accounts & channels</option>
-          {p.adAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} only</option>)}
+          {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} only</option>)}
         </select>
       </div>
       <p className="-mt-3 text-sm text-gray-500">
         {shortDate(p.from)} – {shortDate(p.to)} compared with {shortDate(p.prev.from)} – {shortDate(p.prev.to)}
-        {p.acct ? " · Shopee and website are excluded when one ad account is selected." : ""}
+        {acct ? " · Shopee and website are excluded when one ad account is selected." : ""}
       </p>
 
       {(p.lastSync.sales || p.lastSync.enquiries || p.lastSync.ads) && (
@@ -137,14 +159,39 @@ export default function Dashboard(p: Props) {
         </p>
       )}
 
+      {noSpend.length > 0 && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <b>Ad spend is missing</b> for {noSpend.map((m) => `${m.account.name} (${m.days} ${m.days === 1 ? "day" : "days"})`).join(", ")}.
+          Until it is entered, cost per enquiry and CPA look lower, and ROAS looks higher, than they really are.
+        </p>
+      )}
+
       {/* Target box */}
       {tp && (
         <section className="grid grid-cols-2 gap-3 rounded-xl border border-brand-100 bg-brand-50 p-4 sm:grid-cols-5">
-          <div><div className="text-xs uppercase text-gray-500">{tMonth.slice(0, 7)} sales target</div><div className="text-lg font-semibold num">{rm(tp.target)}</div></div>
+          <div><div className="text-xs uppercase text-gray-500">{viewName} {tMonth.slice(0, 7)} sales target</div><div className="text-lg font-semibold num">{rm(tp.target)}</div></div>
           <div><div className="text-xs uppercase text-gray-500">Achieved</div><div className="text-lg font-semibold num">{rm(tp.achieved)} <span className="text-sm font-normal">({pct(tp.pct, 0)})</span></div></div>
           <div><div className="text-xs uppercase text-gray-500">Still needed</div><div className="text-lg font-semibold num">{rm(tp.lack)}</div></div>
           <div><div className="text-xs uppercase text-gray-500">Needed per day</div><div className="text-lg font-semibold num">{rm(tp.dailyNeeded)} <span className="text-sm font-normal">{tp.daysLeft} days left</span></div></div>
           <div><div className="text-xs uppercase text-gray-500">Ad spend vs budget</div><div className="text-lg font-semibold num">{rm(monthM.spend)} <span className="text-sm font-normal">of {rm(spendBudget)} · ROAS {x(monthM.overallRoas)}</span></div></div>
+        </section>
+      )}
+
+      {/* Projects side by side */}
+      {!project && !acct && (
+        <section className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+          <h2 className="px-4 pt-3 font-semibold">By project</h2>
+          <table className="w-full text-sm">
+            <thead className="text-xs uppercase text-gray-500"><tr><Th right={false}>Project</Th><Th>Total sales</Th><Th>Ad spend</Th><Th>New enq.</Th><Th>Cost / new enq.</Th><Th>Orders</Th><Th>New conv.</Th><Th>CPA</Th><Th>ROAS</Th><Th>Total ROAS</Th></tr></thead>
+            <tbody>
+              {[...p.projects.map((x) => ({ name: x.name, m: computeMetrics(cur.s, cur.a, p.channels, viewFilter(p.channels, p.adAccounts, x.key, null)) })), { name: "All", m: cur.m }].map(({ name, m }, i) => (
+                <tr key={name} className={i === p.projects.length ? "border-t-2 border-gray-200 bg-gray-50 font-medium" : "border-t border-gray-100"}>
+                  <Td right={false} strong>{name}</Td><Td>{rm(m.totalSales)}</Td><Td>{rm(m.spend)}</Td><Td>{n(m.newEnquiries)}</Td><Td>{rm(m.cplManual, 2)}</Td>
+                  <Td>{n(m.orders)}</Td><Td>{pct(m.newConversion)}</Td><Td>{rm(m.cpa, 2)}</Td><Td>{x(m.chatRoas)}</Td><Td>{x(m.overallRoas)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
 
@@ -236,7 +283,7 @@ export default function Dashboard(p: Props) {
           <table className="w-full text-sm">
             <thead className="text-xs uppercase text-gray-500"><tr><Th right={false}>Account</Th><Th>Spend</Th><Th>New enq.</Th><Th>Cost / new enq.</Th><Th>Ads Manager leads</Th><Th>Cost / lead (Ads Mgr)</Th><Th>New sales</Th><Th>New ROAS</Th><Th>ROAS</Th></tr></thead>
             <tbody>
-              {p.adAccounts.filter((a) => !p.acct || a.id === p.acct).map((a) => {
+              {accounts.filter((a) => !acct || a.id === acct).map((a) => {
                 const m = computeMetrics(cur.s, cur.a, p.channels, { adAccountIds: new Set([a.id]), channelIds: new Set(p.channels.filter((c) => c.ad_account_id === a.id).map((c) => c.id)) });
                 return (
                   <tr key={a.id} className="border-t border-gray-100">

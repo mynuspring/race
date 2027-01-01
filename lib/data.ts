@@ -1,10 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { mergeAds, mergeSales, type AdAccount, type AdRow, type AutoEnquiryRow, type AutoSalesRow, type Channel, type SalesRow } from "./metrics";
+import { mergeAds, mergeSales, type AdAccount, type AdRow, type AutoEnquiryRow, type AutoSalesRow, type Channel, type Project, type SalesRow } from "./metrics";
 
 export type Role = "pending" | "sales" | "ads" | "admin";
 export type Profile = { id: string; full_name: string; email: string | null; role: Role };
 export type LastSync = { sales: string | null; enquiries: string | null; ads: string | null };
-export type Target = { month: string; sales_target: number; ad_spend_target: number };
+export type Target = { month: string; project: string; sales_target: number; ad_spend_target: number };
 
 /** Supabase returns at most 1000 rows per request, so page through. */
 async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
@@ -20,15 +20,17 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
 }
 
 export async function loadSetup(sb: SupabaseClient) {
-  const [ch, ac, pr] = await Promise.all([
+  const [ch, ac, pr, pj] = await Promise.all([
     sb.from("channels").select("*").order("sort_order").order("id"),
     sb.from("ad_accounts").select("*").order("sort_order").order("id"),
     sb.from("profiles").select("id, full_name, email, role").order("full_name"),
+    sb.from("projects").select("*").order("sort_order"),
   ]);
   return {
     channels: (ch.data ?? []) as Channel[],
     adAccounts: (ac.data ?? []) as AdAccount[],
     profiles: (pr.data ?? []) as Profile[],
+    projects: (pj.data ?? []) as Project[],
   };
 }
 

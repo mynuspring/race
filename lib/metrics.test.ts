@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeMetrics, mergeAds, mergeSales, previousPeriod, series, targetProgress, weekStart, type Channel, type SalesRow, type AdRow } from "./metrics.ts";
+import { computeMetrics, mergeAds, mergeSales, missingSpend, viewFilter, previousPeriod, series, targetProgress, weekStart, type AdAccount, type Channel, type SalesRow, type AdRow } from "./metrics.ts";
 
 const channels: Channel[] = [
-  { id: 1, name: "Facebook", kind: "chat", owned: true, ad_account_id: 10, active: true, sort_order: 1 },
-  { id: 2, name: "WhatsApp", kind: "chat", owned: true, ad_account_id: 10, active: true, sort_order: 2 },
-  { id: 3, name: "Lee Ping", kind: "chat", owned: false, ad_account_id: 20, active: true, sort_order: 3 },
-  { id: 5, name: "Shopee", kind: "marketplace", owned: true, ad_account_id: null, active: true, sort_order: 5 },
+  { id: 1, project: "gut", name: "Facebook", kind: "chat", owned: true, ad_account_id: 10, active: true, sort_order: 1 },
+  { id: 2, project: "gut", name: "WhatsApp", kind: "chat", owned: true, ad_account_id: 10, active: true, sort_order: 2 },
+  { id: 3, project: "gut", name: "Lee Ping", kind: "chat", owned: false, ad_account_id: 20, active: true, sort_order: 3 },
+  { id: 5, project: "gut", name: "Shopee", kind: "marketplace", owned: true, ad_account_id: null, active: true, sort_order: 5 },
 ];
 const row = (p: Partial<SalesRow>): SalesRow => ({
   entry_date: "2026-11-01", channel_id: 1, user_id: "u1",
@@ -94,4 +94,26 @@ test("automatic ad spend replaces keyed spend and keeps keyed leads when missing
   const m = computeMetrics([], merged, channels);
   assert.ok(Math.abs(m.spend - 1656.78) < 1e-9);
   assert.equal(m.platformLeads, 46);
+});
+
+const withSkin: Channel[] = [...channels, { id: 8, project: "skin", name: "Facebook (Skin)", kind: "chat", owned: true, ad_account_id: 30, active: true, sort_order: 11 }];
+const accounts: AdAccount[] = [[10, "gut"], [20, "gut"], [30, "skin"]].map(([id, project]) => ({ id: id as number, project: project as string, name: String(id), active: true, sort_order: 0 }));
+const skinSales = row({ channel_id: 8, new_sales: 500, new_orders: 1, new_enquiries: 10 });
+const skinAds: AdRow = { entry_date: "2026-11-01", ad_account_id: 30, spend: 100, platform_leads: 12 };
+
+test("projects: Gut is unchanged by Skin figures, and Gut + Skin = All", () => {
+  const view = (p: string | null) => computeMetrics([...sales1, skinSales], [...ads1, skinAds], withSkin, viewFilter(withSkin, accounts, p, null));
+  const [gut, skin, all] = [view("gut"), view("skin"), view(null)];
+  assert.deepEqual(gut, computeMetrics(sales1, ads1, channels));
+  assert.equal(skin.chatRoas, 5);
+  assert.equal(computeMetrics([skinSales], [], withSkin).cplManual, null); // no spend yet: a dash, not RM 0
+  assert.equal(skin.cplManual, 10);
+  for (const k of ["totalSales", "spend", "newEnquiries", "orders", "platformLeads"] as const) assert.ok(Math.abs(gut[k] + skin[k] - all[k]) < 1e-9, k);
+});
+
+test("missing ad spend is flagged only for accounts with activity; an entered 0 is not missing", () => {
+  const miss = (ads: AdRow[]) => missingSpend([...sales1, skinSales], ads, withSkin, accounts, "2026-11-01", "2026-11-02").map((m) => [m.account.id, m.days]);
+  assert.deepEqual(miss(ads1), [[10, 1], [20, 1], [30, 2]]);
+  assert.deepEqual(miss([...ads1, skinAds, ...[10, 20, 30].map((id) => ({ entry_date: "2026-11-02", ad_account_id: id, spend: 0, platform_leads: null }))]), []);
+  assert.deepEqual(missingSpend([], [], withSkin, accounts, "2026-11-01", "2026-11-02"), []);
 });

@@ -12,8 +12,11 @@ dashboard uses the automatic figure wherever one exists for that day and channel
 | Website sales | WooCommerce, read by the `sync-website-sales` function | `run_website_sync` |
 | Shopee, other partners, existing-customer enquiries | Not automated, keyed by hand | |
 
+Every channel and ad account belongs to a project, Gut Health or Skin Health. Sales follow the product sold, enquiries follow the ad,
+and ad spend follows the ad account. Skin names end in "(Skin)", except the ad account "NuSpring Skin Ads".
+
 Each run covers the last 7 complete days in Malaysia time (not today), so late payments, refunds and edits
-correct themselves. Pharmacy sales use a longer window (see section 1). Sales up to 24 Nov 2026 stay as imported from Excel: never sync a date before 2026-11-25.
+correct themselves. Pharmacy sales use a longer window (see section 1). Gut sales up to 24 Nov 2026 stay as imported from Excel: never sync a date before 2026-11-25.
 If a source fails, skip that source and report it. Never write zeros or estimates in place of missing data.
 Read only order references and totals from the CRM. Never copy names, phone numbers or health details.
 
@@ -21,7 +24,8 @@ Read only order references and totals from the CRM. Never copy names, phone numb
 
 Rules:
 - Paid Shopify orders, dated by order time in Asia/Kuala_Lumpur, valued at `amount_paid`. Pharmacy sales are a separate step, below.
-- Gut orders only: at least one charged line that is not skin, snow, ovine, collagen or shipping. The whole order then counts.
+- Gut: at least one charged line that is not skin, snow, ovine, collagen or shipping. The whole order then counts as Gut, even with a skin product in it.
+- Skin: any other order with a charged skin, snow, ovine or collagen line. Orders with neither are left out. No order counts twice.
 - New customer: no earlier paid order of any kind in the CRM. Otherwise returning. The CRM decides this, not the Shopify tag.
 
 From Shopify, get each order's `custom.sales_channel` and `custom.sales_person` metafields for the window
@@ -43,13 +47,18 @@ with tags as (
   from orders o
   where o.source = 'shopify' and o.status = 'paid'
     and o.ordered_at >= 'FROM 00:00+08' and o.ordered_at < 'DAY_AFTER_TO 00:00+08'
-    and exists (select 1 from order_lines l where l.order_id = o.id and l.line_total > 0
-                and l.title !~* 'skin|snow|ovine|collagen|shipping')
+), p as (
+  select o.*,
+    exists (select 1 from order_lines l where l.order_id = o.id and l.line_total > 0 and l.title !~* 'skin|snow|ovine|collagen|shipping') as gut,
+    exists (select 1 from order_lines l where l.order_id = o.id and l.line_total > 0 and l.title ~* 'skin|snow|ovine|collagen') as skin
+  from o
 ), c as (
   select o.d, o.amount_paid, coalesce(t.person, 'Not tagged') as person,
-    case t.ch when 'Facebook' then 'Facebook' when 'Leeping' then 'Lee Ping (KOL)' else 'WhatsApp (click-to-WA ads)' end as channel,
+    case when o.gut then case t.ch when 'Facebook' then 'Facebook' when 'Leeping' then 'Lee Ping (KOL)' else 'WhatsApp (click-to-WA ads)' end
+         when t.ch = 'Facebook' then 'Facebook (Skin)' else 'WhatsApp (Skin)' end as channel,
     not exists (select 1 from orders x where x.customer_id = o.customer_id and x.status = 'paid' and x.ordered_at < o.ordered_at) as is_new
-  from o left join tags t on t.ref = o.display_ref
+  from p o left join tags t on t.ref = o.display_ref
+  where o.gut or o.skin
 )
 select json_agg(r) from (
   select d, channel, person,
@@ -60,10 +69,10 @@ select json_agg(r) from (
   from c group by 1, 2, 3 order by 1, 2, 3) r;
 ```
 
-Orders with no channel tag count under WhatsApp, as "Not tagged". Then in the race report database:
+Orders with no channel tag count under the project's WhatsApp, as "Not tagged". Then in the race report database:
 
 ```sql
-select sync_sales('FROM', 'TO', array['Facebook', 'WhatsApp (click-to-WA ads)', 'Lee Ping (KOL)'], 'ROWS'::jsonb);
+select sync_sales('FROM', 'TO', array['Facebook', 'WhatsApp (click-to-WA ads)', 'Lee Ping (KOL)', 'Facebook (Skin)', 'WhatsApp (Skin)'], 'ROWS'::jsonb);
 ```
 
 ### Pharmacy (O2O) sales
@@ -74,7 +83,7 @@ race report's pharmacy sales stop if that is earlier, but never before 2026-11-2
 One call covers at most 62 days, so split a longer range.
 Never go past that date: later days are not zero, they are not uploaded yet. Report the date the figures reach.
 
-Use the query above with `o.source = 'pharmacy_import'`, without the tags, with channel `Pharmacy (O2O)` and person `Pharmacy outlets`. Then:
+Use the query above with `o.source = 'pharmacy_import'`, without the tags, with channel `Pharmacy (O2O)` and person `Pharmacy outlets`, keeping only `o.gut` rows. Report any pharmacy order that is skin only: it has no channel yet. Then:
 
 ```sql
 select max((ordered_at at time zone 'Asia/Kuala_Lumpur')::date) from orders where source = 'pharmacy_import' and status = 'paid';  -- CRM
@@ -91,13 +100,17 @@ For each day, `get_conversions_report` with `view=ads`, `start_date = end_date =
   (name contains ovine, collagen, skin, snow, 皮肤, 羊胎素 or 湿疹, or `source_id` ends in `0643`).
   Ad names can arrive garbled (UTF-8 read as Latin-1); decode them before matching, and judge new ads by what they advertise.
 - Also take the O2O leads off WhatsApp.
+- Facebook (Skin) = `current.leads` for channel `fb_messenger-590794247461600`, the Skin page. Every ad seen there so far is skin.
+- WhatsApp (Skin) = the skin leads taken off WhatsApp above, on the same numbers. Recruitment leads are dropped. Every WhatsApp lead must
+  land in exactly one of WhatsApp, WhatsApp (Skin), Pharmacy (O2O) or recruitment: check that they add up to the total.
+  A dedicated Skin number is planned. Once Alwin confirms it, count all its ad leads here.
 - Pharmacy (O2O) = leads, on Facebook and WhatsApp together, of ads with "O2O" in the name.
 
 Do not use the inbox "new tickets" or "new contacts" counts: they jump by thousands on bulk sends.
 Strive has no usable Facebook ad leads before 2026-12-01, and none for WhatsApp before 2026-12-09. Write nothing for those days.
 
 ```sql
-select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":35},{"d":"2026-12-30","channel":"Pharmacy (O2O)","n":15}]'::jsonb);
+select sync_enquiries('[{"d":"2026-12-30","channel":"Facebook","n":35},{"d":"2026-12-30","channel":"Facebook (Skin)","n":21},{"d":"2026-12-30","channel":"Pharmacy (O2O)","n":15}]'::jsonb);
 ```
 
 ## 3. Ad spend
@@ -123,7 +136,12 @@ select sync_ads('[{"d":"2026-12-30","account":"NuSpring Meta Ads","spend":717.06
 ```
 
 "Lee Ping Ads" is a separate Meta account that is not connected yet. Do not sync it; it stays keyed. Campaigns named Lee Ping inside
-GUTWELL are part of "NuSpring Meta Ads". The "NuSpring Skin" account (`1053887763867073`) is left out: this report is Gut only.
+GUTWELL are part of "NuSpring Meta Ads".
+
+"NuSpring Skin Ads" is the Meta account "NuSpring Skin", id `1053887763867073`. On 1 Jan 2027 Meta had not enabled it for this connection, so its
+spend is keyed by hand. Each run, check `is_ads_mcp_enabled` in `ads_get_ad_accounts`. While it is false, write nothing for it, not even 0.
+Once it is true, sync the daily account total minus "HIRING" campaigns, and report that it now works so the earlier days can be filled in.
+Do not use the spend shown in Strive: it only covers ads that brought a lead that day.
 
 ## 4. Website sales
 
@@ -135,5 +153,6 @@ select status_code, error_msg, content from net._http_response where id = ID;  -
 ```
 
 Status 200 with `"written": true` is a success; anything else wrote nothing and must be reported. Rules: orders with a payment date that are
-not cancelled, refunded or failed, dated by order time in Malaysia, total less refunds, Gut orders only (same rule as section 1). This gave
+not cancelled, refunded or failed, dated by order time in Malaysia, total less refunds, split into `Website` and `Website (Skin)` by the rule in section 1. Both are written together; the response lists them as
+`days.gut` and `days.skin`. The Gut side gave
 exactly the keyed website sales for 1 to 24 Nov 2026 (RM5,432). The shop key is in the function's secrets `WOO_URL`, `WOO_KEY` and `WOO_SECRET`; never read or print them.
